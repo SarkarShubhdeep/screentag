@@ -55,3 +55,15 @@ enum Displays {
         return nil
     }
 }
+
+extension Displays {
+    /// Desktop info for every connected screen, keyed by screen ID.
+    static func desktops() -> [String: Spaces.ScreenSpaces] {
+        Spaces.snapshot(screenIDs: current().map(\.id))
+    }
+
+    /// Card title: the screen's name, plus the desktop number when known.
+    static func title(for screen: Screen, desktop: Int?) -> String {
+        desktop.map { "\(screen.name)  ·  desktop \($0)" } ?? screen.name
+    }
+}

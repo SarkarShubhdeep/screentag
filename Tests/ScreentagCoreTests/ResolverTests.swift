@@ -49,6 +49,27 @@ private func config(_ profiles: [String: Profile], pinned: String? = nil) -> Con
     #expect(Resolver.label(for: "laptop", in: c, connected: ["laptop"]) == nil)
 }
 
+@Test func desktopLabelsFallBackToScreenLabel() {
+    var c = config(["home": profile(["dell": "home"])])
+    c.profiles["home"]!.displays["dell"]!.desktops = ["2": "email", "3": " "]
+    #expect(Resolver.label(for: "dell", desktop: 2, in: c, connected: ["dell"]) == "email")
+    #expect(Resolver.label(for: "dell", desktop: 1, in: c, connected: ["dell"]) == "home")
+    #expect(Resolver.label(for: "dell", desktop: 3, in: c, connected: ["dell"]) == "home")
+    #expect(Resolver.label(for: "dell", desktop: nil, in: c, connected: ["dell"]) == "home")
+
+    c.profiles["home"]!.displays["dell"]!.label = nil
+    #expect(Resolver.label(for: "dell", desktop: 1, in: c, connected: ["dell"]) == nil)
+    #expect(Resolver.label(for: "dell", desktop: 2, in: c, connected: ["dell"]) == "email")
+}
+
+@Test func desktopLabelsRoundTripAndEmptyIsOmitted() throws {
+    let entry = DisplayEntry(name: "Dell", label: "home", desktops: ["1": "code"])
+    let data = try JSONEncoder().encode(entry)
+    #expect(try JSONDecoder().decode(DisplayEntry.self, from: data) == entry)
+    let plain = try JSONEncoder().encode(DisplayEntry(name: "Dell"))
+    #expect(!String(decoding: plain, as: UTF8.self).contains("desktops"))
+}
+
 @Test func configToleratesMissingKeysAndRoundTrips() throws {
     let json = #"{"profiles":{"home":{"displays":{"abc":{"name":"Built-in","label":"base"}}}},"style":{"size":60}}"#
     let c = try JSONDecoder().decode(Config.self, from: Data(json.utf8))

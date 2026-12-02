@@ -38,11 +38,12 @@ public enum Resolver {
         return best.map { ActiveProfile(name: $0.name, reason: .bestOverlap) }
     }
 
-    /// The label to flash for a screen, or nil if there is none.
-    public static func label(for displayID: String, in config: Config, connected: Set<String>) -> String? {
+    /// The label to flash for a screen (and the desktop showing on it), or nil if there is none.
+    /// A desktop's own label wins; otherwise the screen's label is used.
+    public static func label(
+        for displayID: String, desktop: Int? = nil, in config: Config, connected: Set<String>
+    ) -> String? {
         guard let active = resolve(config, connected: connected) else { return nil }
-        let label = config.profiles[active.name]?.displays[displayID]?.label
-        guard let label, !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        return label
+        return config.profiles[active.name]?.displays[displayID]?.label(forDesktop: desktop)
     }
 }

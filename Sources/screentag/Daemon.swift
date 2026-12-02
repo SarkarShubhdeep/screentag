@@ -60,7 +60,11 @@ final class Daemon {
 
     private func spaceChanged() {
         guard config.style.flashOnSpaceChange else { return }
-        flashUnderMouse(force: false)
+        // Give the window server a moment to report the new desktop as current.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            self?.flashUnderMouse(force: false)
+        }
     }
 
     private func screensChanged() {
@@ -77,9 +81,12 @@ final class Daemon {
 
     private func flash(_ screen: Screen, force: Bool = false) {
         guard config.enabled || force else { return }
-        guard let label = Resolver.label(for: screen.id, in: config, connected: Displays.connectedIDs)
+        let desktop = Displays.desktops()[screen.id]?.current
+        guard let label = Resolver.label(
+            for: screen.id, desktop: desktop, in: config, connected: Displays.connectedIDs)
         else { return }
-        flasher.flash(label, title: screen.name, on: screen, style: config.style)
+        flasher.flash(
+            label, title: Displays.title(for: screen, desktop: desktop), on: screen, style: config.style)
     }
 
     private func reload() {

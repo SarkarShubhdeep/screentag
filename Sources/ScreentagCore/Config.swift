@@ -39,12 +39,43 @@ public struct Style: Codable, Equatable, Sendable {
 public struct DisplayEntry: Codable, Equatable, Sendable {
     /// The screen's name when it was added (for humans reading the config).
     public var name: String
+    /// Shown on every desktop of this screen that has no label of its own.
     public var label: String?
+    /// Labels for single desktops, keyed by desktop number ("1", "2", …) counted left to right.
+    public var desktops: [String: String]
 
-    public init(name: String, label: String? = nil) {
+    public init(name: String, label: String? = nil, desktops: [String: String] = [:]) {
         self.name = name
         self.label = label
+        self.desktops = desktops
     }
+
+    private enum CodingKeys: String, CodingKey { case name, label, desktops }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        label = try c.decodeIfPresent(String.self, forKey: .label)
+        desktops = try c.decodeIfPresent([String: String].self, forKey: .desktops) ?? [:]
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(label, forKey: .label)
+        if !desktops.isEmpty { try c.encode(desktops, forKey: .desktops) }
+    }
+
+    /// The label for a desktop: its own if set, otherwise the screen's.
+    public func label(forDesktop desktop: Int?) -> String? {
+        if let desktop, let own = desktops[String(desktop)], !own.isBlank { return own }
+        if let label, !label.isBlank { return label }
+        return nil
+    }
+}
+
+extension String {
+    var isBlank: Bool { trimmingCharacters(in: .whitespaces).isEmpty }
 }
 
 /// A set of screens and their labels, e.g. "office" or "home".

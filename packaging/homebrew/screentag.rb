@@ -1,9 +1,9 @@
 # Copy this file to Formula/screentag.rb in the SarkarShubhdeep/homebrew-tap repo.
 # After tagging a release, update `url` and `sha256` (see "Releasing" in README.md).
 class Screentag < Formula
-  desc "Flash a label when your mouse moves to another screen"
+  desc "Flash a label when your mouse moves to another screen or desktop"
   homepage "https://github.com/SarkarShubhdeep/screentag"
-  url "https://github.com/SarkarShubhdeep/screentag/archive/refs/tags/v0.1.0.tar.gz"
+  url "https://github.com/SarkarShubhdeep/screentag/archive/refs/tags/v0.2.0.tar.gz"
   sha256 "74d790595ee912013409ad913d589e388a4fec695bab36b8485848840910b427"
   head "https://github.com/SarkarShubhdeep/screentag.git", branch: "main"
 

@@ -1,10 +1,10 @@
 import AppKit
 import ScreentagCore
 
-let version = "0.1.0"
+let version = "0.2.0"
 
 let help = """
-screentag \(version): flash a label when your mouse moves to another screen.
+screentag \(version): flash a label when your mouse moves to another screen or desktop.
 
 USAGE
   screentag <command> [arguments]
@@ -13,7 +13,11 @@ SCREENS
   list                         Show connected screens, their labels and the active profile
   identify                     Flash each screen's number and name on that screen
   set <screen> <label>         Label a screen in the active profile
-  unset <screen>               Remove a screen's label
+  set <screen> --desktop N <label>
+                               Label one desktop of a screen (N counts left to right, or
+                               `current` for the desktop showing now). Desktops without a
+                               label of their own show the screen's label.
+  unset <screen> [--desktop N] Remove a screen's or a desktop's label
                                <screen> is a number from `list`, a screen name or an ID prefix
 
 PROFILES
@@ -85,49 +89,112 @@ enum CLI {
         let screens = Displays.current()
         let connected = Set(screens.map(\.id))
         let active = Resolver.resolve(config, connected: connected)
+        let profile = active.flatMap { config.profiles[$0.name] }
         let mouse = Displays.underMouse()?.id
+        let desktops = Displays.desktops()
 
         let rows = screens.map { s -> [String] in
-            let label = active.flatMap { config.profiles[$0.name]?.displays[s.id]?.label } ?? "-"
+            let label = profile?.displays[s.id]?.label ?? "-"
             return ["\(s.number)", label, s.name, s.shortID, s.id == mouse ? "← mouse" : ""]
         }
         printTable(header: ["#", "LABEL", "SCREEN", "ID", ""], rows: rows)
+
+        for s in screens {
+            let info = desktops[s.id]
+            let entry = profile?.displays[s.id]
+            let labeled = (entry?.desktops.keys.compactMap { Int($0) } ?? []).max() ?? 0
+            let count = max(info?.count ?? 0, labeled)
+            guard count > 1 || labeled > 0 else { continue }
+            print("\nScreen \(s.number) desktops:")
+            var desktopRows: [[String]] = []
+            for d in 1...count {
+                var label = entry?.desktops[String(d)] ?? "-"
+                if label == "-", let screenLabel = entry?.label { label = "(\(screenLabel))" }
+                var note = info?.current == d ? "← showing" : ""
+                if let info, d > info.count { note = "(no such desktop right now)" }
+                desktopRows.append(["  \(d)", label, note])
+            }
+            printTable(header: nil, rows: desktopRows)
+        }
+
         print("")
         print("Profile: \(describe(active))")
+        if !Spaces.available { print("Desktop labels are unavailable on this macOS version; screen labels still work.") }
         if !config.enabled { print("Flashing is off. Turn it on with `screentag on`.") }
     }
 
     static func identify() throws {
         let style = try ConfigStore.load().style
+        let desktops = Displays.desktops()
         for s in Displays.current() {
-            flasher.flash("\(s.number)", title: "\(s.name)  ·  \(s.shortID)", on: s, style: style)
+            let desktop = desktops[s.id]?.current
+            let text = desktop.map { "\(s.number) · desktop \($0)" } ?? "\(s.number)"
+            flasher.flash(text, title: "\(s.name)  ·  \(s.shortID)", on: s, style: style)
         }
         runBriefly(Flasher.totalTime(style))
     }
 
+    /// Pulls `--desktop N` / `-d N` (or `current`) out of the arguments.
+    static func takeDesktop(_ args: inout [String], usage: String) throws -> Int? {
+        guard let i = args.firstIndex(where: { $0 == "--desktop" || $0 == "-d" }) else { return nil }
+        guard i + 1 < args.count else { throw CLIError("--desktop needs a number, or `current`.") }
+        let value = args[i + 1]
+        args.removeSubrange(i...(i + 1))
+        if value == "current" || value == "here" {
+            guard Spaces.available else { throw CLIError("Can't read desktops on this macOS version.") }
+            guard let first = args.first else { throw CLIError(usage) }
+            let s = try findScreen(first)
+            guard let current = Displays.desktops()[s.id]?.current else {
+                throw CLIError("Screen \(s.number) is showing a full-screen app, not a desktop.")
+            }
+            return current
+        }
+        guard let n = Int(value), n >= 1 else { throw CLIError("'\(value)' isn't a desktop number.") }
+        return n
+    }
+
     static func set(_ args: [String]) throws {
-        guard args.count >= 2 else { throw CLIError("Usage: screentag set <screen> <label>") }
+        let usage = "Usage: screentag set <screen> [--desktop N|current] <label>"
+        var args = args
+        let desktop = try takeDesktop(&args, usage: usage)
+        guard args.count >= 2 else { throw CLIError(usage) }
         let screen = try findScreen(args[0])
         let label = args.dropFirst().joined(separator: " ")
         let name = try update { config in
             let name = try activeProfileForEditing(&config)
             var entry = config.profiles[name]!.displays[screen.id] ?? DisplayEntry(name: screen.name)
-            entry.label = label
+            if let desktop {
+                entry.desktops[String(desktop)] = label
+            } else {
+                entry.label = label
+            }
             config.profiles[name]!.displays[screen.id] = entry
             return name
         }
-        print("Screen \(screen.number) (\(screen.name)) → \"\(label)\" in profile '\(name)'.")
+        let target = desktop.map { "Screen \(screen.number), desktop \($0)" } ?? "Screen \(screen.number)"
+        print("\(target) (\(screen.name)) → \"\(label)\" in profile '\(name)'.")
+        if desktop != nil, !Spaces.available {
+            print("Note: desktops can't be read on this macOS version, so the screen label will show instead.")
+        }
     }
 
     static func unset(_ args: [String]) throws {
-        guard args.count == 1 else { throw CLIError("Usage: screentag unset <screen>") }
+        let usage = "Usage: screentag unset <screen> [--desktop N|current]"
+        var args = args
+        let desktop = try takeDesktop(&args, usage: usage)
+        guard args.count == 1 else { throw CLIError(usage) }
         let screen = try findScreen(args[0])
         let name = try update { config in
             let name = try activeProfileForEditing(&config)
-            config.profiles[name]!.displays[screen.id]?.label = nil
+            if let desktop {
+                config.profiles[name]!.displays[screen.id]?.desktops[String(desktop)] = nil
+            } else {
+                config.profiles[name]!.displays[screen.id]?.label = nil
+            }
             return name
         }
-        print("Removed the label of screen \(screen.number) in profile '\(name)'.")
+        let target = desktop.map { "screen \(screen.number), desktop \($0)" } ?? "screen \(screen.number)"
+        print("Removed the label of \(target) in profile '\(name)'.")
     }
 
     // MARK: Profiles
@@ -202,6 +269,9 @@ enum CLI {
             print("\(name)\(suffix)")
             for (id, entry) in p.displays.sorted(by: { $0.value.name < $1.value.name }) {
                 print("    \(entry.label ?? "-")  ·  \(entry.name)  ·  \(id.prefix(8))")
+                for (d, label) in entry.desktops.sorted(by: { (Int($0.key) ?? 0) < (Int($1.key) ?? 0) }) {
+                    print("        desktop \(d): \(label)")
+                }
             }
         }
     }
@@ -272,6 +342,7 @@ enum CLI {
         }
         print("Flashing: \(config.enabled ? "on" : "off")")
         print("Profile: \(describe(Resolver.resolve(config, connected: Displays.connectedIDs)))")
+        print("Desktop labels: \(Spaces.available ? "available" : "unavailable on this macOS version")")
         print("Config: \(ConfigStore.configURL.path)")
     }
 
@@ -283,12 +354,15 @@ enum CLI {
         }
         let config = try ConfigStore.load()
         guard let screen = Displays.underMouse() else { return }
-        let label = Resolver.label(for: screen.id, in: config, connected: Displays.connectedIDs)
+        let desktop = Displays.desktops()[screen.id]?.current
+        let label = Resolver.label(
+            for: screen.id, desktop: desktop, in: config, connected: Displays.connectedIDs)
         guard let label else {
             print("Screen \(screen.number) has no label. Set one with `screentag set \(screen.number) <label>`.")
             return
         }
-        flasher.flash(label, title: screen.name, on: screen, style: config.style)
+        flasher.flash(
+            label, title: Displays.title(for: screen, desktop: desktop), on: screen, style: config.style)
         runBriefly(Flasher.totalTime(config.style))
     }
 
@@ -358,14 +432,15 @@ enum CLI {
         }
     }
 
-    static func printTable(header: [String], rows: [[String]]) {
-        let all = [header] + rows
-        let widths = header.indices.map { col in all.map { $0[col].count }.max() ?? 0 }
+    static func printTable(header: [String]?, rows: [[String]]) {
+        let all = (header.map { [$0] } ?? []) + rows
+        guard let columns = all.first?.indices else { return }
+        let widths = columns.map { col in all.map { $0[col].count }.max() ?? 0 }
         for row in all {
             let line = row.enumerated().map { i, cell in
                 cell.padding(toLength: widths[i], withPad: " ", startingAt: 0)
             }.joined(separator: "   ")
-            print(line.trimmingCharacters(in: .whitespaces))
+            print(String(line.reversed().drop(while: { $0 == " " }).reversed()))
         }
     }
 

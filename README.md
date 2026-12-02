@@ -1,6 +1,6 @@
 # screentag
 
-Know which screen you're on. When your mouse moves to another screen, or you switch Spaces, screentag briefly flashes that screen's label in a small terminal-style card, such as `❯ work 1`.
+Know which screen and desktop you're on. When your mouse moves to another screen, or you switch desktops (Spaces), screentag briefly flashes that screen's or desktop's label in a small terminal-style card, such as `❯ work 1`.
 
 - No permissions needed: no Accessibility and no Screen Recording.
 - Profiles for each setup. The profile whose screens are plugged in is picked automatically, so the office monitors show `work 1` / `work 2` / `home` and the laptop alone shows `base`.
@@ -33,6 +33,23 @@ screentag profile new laptop base
 
 screentag uses the profile whose screens are exactly the connected ones. If none matches exactly, it uses the profile sharing the most screens.
 
+## Desktop labels
+
+Give single desktops on a screen their own label. Desktops are counted left to right, like in Mission Control:
+
+```bash
+screentag set 1 --desktop 1 "code"
+screentag set 1 --desktop 2 "email"
+screentag set 1 --desktop current "music"   # the desktop showing now
+screentag unset 1 --desktop 2
+```
+
+A desktop without its own label shows the screen's label. `screentag list` shows every desktop and which one is showing.
+
+Labels follow a desktop's position, so turn off System Settings → Desktop & Dock → "Automatically rearrange Spaces based on most recent use". If you drag desktops into a new order in Mission Control, the labels stay with the positions.
+
+macOS has no public API for reading the current desktop, so screentag reads it through private SkyLight functions (the ones yabai and Hammerspoon use). They only read, and need no permissions or SIP changes. If a macOS update removes them, `screentag status` says so and screen labels keep working.
+
 ## Commands
 
 | Command | What it does |
@@ -40,6 +57,7 @@ screentag uses the profile whose screens are exactly the connected ones. If none
 | `list` | Screens, labels, the active profile and which screen the mouse is on |
 | `identify` | Flash each screen's number and name |
 | `set <screen> <label>` / `unset <screen>` | Label a screen in the active profile. `<screen>` is a number, a name or an ID prefix |
+| `set <screen> --desktop N <label>` / `unset <screen> --desktop N` | Label one desktop of a screen. `N` is a number or `current` |
 | `profile new <name> [labels…]` | Save the connected screens as a profile |
 | `profile list` / `profile rm <name>` | Show or delete profiles |
 | `profile use <name>` / `profile use auto` | Always use one profile, or go back to automatic |
@@ -83,4 +101,4 @@ Tests use Swift Testing (`swift test`), which needs full Xcode. Command Line Too
 1. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`
 2. Get the tarball checksum:
    `curl -sL https://github.com/SarkarShubhdeep/screentag/archive/refs/tags/v0.1.0.tar.gz | shasum -a 256`
-3. Put `url` and `sha256` into `packaging/homebrew/screentag.rb` and copy it to `Formula/screentag.rb` in the `SarkarShubhdeep/homebrew-tap` repo.
+3. Bump `version` in `Sources/screentag/main.swift` before tagging. Put `url` and `sha256` into `packaging/homebrew/screentag.rb` and copy it to `Formula/screentag.rb` in the `SarkarShubhdeep/homebrew-tap` repo.
