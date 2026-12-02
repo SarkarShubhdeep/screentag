@@ -4,7 +4,7 @@ class Screentag < Formula
   desc "Flash a label when your mouse moves to another screen"
   homepage "https://github.com/SarkarShubhdeep/screentag"
   url "https://github.com/SarkarShubhdeep/screentag/archive/refs/tags/v0.1.0.tar.gz"
-  sha256 "REPLACE_WITH_SHA256_OF_THE_TARBALL"
+  sha256 "74d790595ee912013409ad913d589e388a4fec695bab36b8485848840910b427"
   head "https://github.com/SarkarShubhdeep/screentag.git", branch: "main"
 
   depends_on macos: :sonoma
