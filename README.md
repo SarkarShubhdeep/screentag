@@ -98,7 +98,7 @@ Tests use Swift Testing (`swift test`), which needs full Xcode. Command Line Too
 
 ## Releasing
 
-1. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`
+1. Bump `version` in `Sources/screentag/main.swift`, commit, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`
 2. Get the tarball checksum:
-   `curl -sL https://github.com/SarkarShubhdeep/screentag/archive/refs/tags/v0.1.0.tar.gz | shasum -a 256`
-3. Bump `version` in `Sources/screentag/main.swift` before tagging. Put `url` and `sha256` into `packaging/homebrew/screentag.rb` and copy it to `Formula/screentag.rb` in the `SarkarShubhdeep/homebrew-tap` repo.
+   `curl -sL https://github.com/SarkarShubhdeep/screentag/archive/refs/tags/vX.Y.Z.tar.gz | shasum -a 256`
+3. Put `url` and `sha256` into `packaging/homebrew/screentag.rb` and copy it to `Formula/screentag.rb` in the `SarkarShubhdeep/homebrew-tap` repo.
