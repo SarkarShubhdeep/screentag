@@ -8,6 +8,12 @@ final class Daemon {
     private let flasher = Flasher()
     private var lastScreenID: String?
     private var monitors: [Any] = []
+    /// The profile in use, to notice switching desks.
+    private var activeProfile: String?
+    /// Set when the desk changed and its layout should be restored once the screens settle.
+    private var pendingRestore: String?
+    private var restoreGeneration = 0
+    private var askedForAccessibility = false
 
     func run() -> Never {
         if let other = Daemon.runningPID(), other != getpid() {
@@ -20,6 +26,7 @@ final class Daemon {
         reload()
         writePID()
         lastScreenID = Displays.underMouse()?.id
+        activeProfile = Resolver.resolve(config, connected: Displays.connectedIDs)?.name
 
         // Mouse moves anywhere on screen. Global mouse monitors need no special permission.
         if let m = NSEvent.addGlobalMonitorForEvents(
@@ -69,8 +76,50 @@ final class Daemon {
 
     private func screensChanged() {
         lastScreenID = Displays.underMouse()?.id
-        let active = Resolver.resolve(config, connected: Displays.connectedIDs)
-        log("screens changed; profile: \(active?.name ?? "none")")
+        let active = Resolver.resolve(config, connected: Displays.connectedIDs)?.name
+        log("screens changed; profile: \(active ?? "none")")
+        if active != activeProfile {
+            activeProfile = active
+            pendingRestore = active
+        }
+        // macOS sends several of these while monitors connect, and moves windows around itself.
+        // Wait until things have been quiet for a few seconds before putting windows back.
+        if pendingRestore != nil { scheduleDeskArrival() }
+    }
+
+    private func scheduleDeskArrival() {
+        restoreGeneration += 1
+        let gen = restoreGeneration
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, self.restoreGeneration == gen, let name = self.pendingRestore else { return }
+            self.pendingRestore = nil
+            guard Resolver.resolve(self.config, connected: Displays.connectedIDs)?.name == name else { return }
+            self.arrivedAtDesk(name)
+        }
+    }
+
+    private func arrivedAtDesk(_ name: String) {
+        if config.autoRestoreLayout, let rules = config.profiles[name]?.windows, !rules.isEmpty {
+            if Windows.trusted(prompt: !askedForAccessibility) {
+                let outcomes = LayoutRunner.restore(rules)
+                let moved = outcomes.filter { $0.kind == .moved }.count
+                let missing = outcomes.filter { $0.kind == .noWindow }.count
+                log("desk \(name): restored layout, \(moved) moved, \(missing) not open")
+            } else {
+                askedForAccessibility = true
+                log("desk \(name): can't restore the layout without Accessibility permission for screentag")
+            }
+        }
+        // Show every screen's label once, so you know where you are.
+        guard config.enabled else { return }
+        let desktops = Displays.desktops()
+        for screen in Displays.current() {
+            let desktop = desktops[screen.id]?.current
+            if let label = Resolver.label(for: screen.id, desktop: desktop, in: config, connected: Displays.connectedIDs) {
+                flasher.flash(label, title: Displays.title(for: screen, desktop: desktop), on: screen, style: config.style)
+            }
+        }
     }
 
     private func flashUnderMouse(force: Bool) {

@@ -82,14 +82,26 @@ extension String {
 public struct Profile: Codable, Equatable, Sendable {
     /// Keyed by the display's stable UUID.
     public var displays: [String: DisplayEntry]
+    /// Where windows go at this desk (saved with `screentag layout save`).
+    public var windows: [WindowRule]
 
-    public init(displays: [String: DisplayEntry] = [:]) {
+    public init(displays: [String: DisplayEntry] = [:], windows: [WindowRule] = []) {
         self.displays = displays
+        self.windows = windows
     }
+
+    private enum CodingKeys: String, CodingKey { case displays, windows }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         displays = try c.decodeIfPresent([String: DisplayEntry].self, forKey: .displays) ?? [:]
+        windows = try c.decodeIfPresent([WindowRule].self, forKey: .windows) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(displays, forKey: .displays)
+        if !windows.isEmpty { try c.encode(windows, forKey: .windows) }
     }
 }
 
@@ -99,6 +111,8 @@ public struct Config: Codable, Equatable, Sendable {
     public var pinnedProfile: String?
     public var style: Style = Style()
     public var profiles: [String: Profile] = [:]
+    /// Put windows back where the layout says when the profile changes (you switch desks).
+    public var autoRestoreLayout: Bool = true
 
     public init() {}
 
@@ -108,6 +122,7 @@ public struct Config: Codable, Equatable, Sendable {
         pinnedProfile = try c.decodeIfPresent(String.self, forKey: .pinnedProfile)
         style = try c.decodeIfPresent(Style.self, forKey: .style) ?? Style()
         profiles = try c.decodeIfPresent([String: Profile].self, forKey: .profiles) ?? [:]
+        autoRestoreLayout = try c.decodeIfPresent(Bool.self, forKey: .autoRestoreLayout) ?? true
     }
 }
 

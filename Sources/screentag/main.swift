@@ -1,52 +1,6 @@
 import AppKit
 import ScreentagCore
 
-let version = "0.2.0"
-
-let help = """
-screentag \(version): flash a label when your mouse moves to another screen or desktop.
-
-USAGE
-  screentag <command> [arguments]
-
-SCREENS
-  list                         Show connected screens, their labels and the active profile
-  identify                     Flash each screen's number and name on that screen
-  set <screen> <label>         Label a screen in the active profile
-  set <screen> --desktop N <label>
-                               Label one desktop of a screen (N counts left to right, or
-                               `current` for the desktop showing now). Desktops without a
-                               label of their own show the screen's label.
-  unset <screen> [--desktop N] Remove a screen's or a desktop's label
-                               <screen> is a number from `list`, a screen name or an ID prefix
-
-PROFILES
-  profile new <name> [labels…] Save the connected screens as a profile; optional labels go
-                               to screens 1, 2, 3… left to right
-  profile list                 Show all profiles
-  profile use <name>|auto      Always use a profile, or pick one from connected screens (auto)
-  profile rm <name>            Delete a profile
-
-LOOK
-  style                        Show the current style
-  style [--duration S] [--fade S] [--font NAME] [--size N]
-        [--position center|top|bottom] [--space-change on|off] [--prompt on|off]
-
-DAEMON
-  run                          Run in the foreground (what `brew services` starts)
-  status                       Is the daemon running, which profile is active
-  on | off                     Turn flashing on or off without stopping the daemon
-  flash                        Flash the label of the screen under the mouse now
-
-OTHER
-  edit                         Open the config file in $EDITOR
-  version | help
-
-EXAMPLE
-  screentag profile new office "work 1" "work 2" home
-  brew services start screentag
-"""
-
 struct CLIError: Error, CustomStringConvertible {
     let description: String
     init(_ message: String) { description = message }
@@ -58,19 +12,36 @@ enum CLI {
     static let flasher = Flasher()
 
     static func main(_ args: [String]) throws {
-        guard let command = args.first else { print(help); return }
+        guard let command = args.first else { try overview(); return }
         let rest = Array(args.dropFirst())
+
+        // `screentag <command> --help` shows that command's help.
+        if rest.contains("--help") || rest.contains("-h"), let text = Help.topic(command) {
+            print(text)
+            return
+        }
+
         switch command {
-        case "help", "-h", "--help": print(help)
+        case "help", "-h", "--help":
+            if let name = rest.first {
+                guard let text = Help.topic(name) else {
+                    throw CLIError("No help for '\(name)'. Run `screentag help` to see all commands.")
+                }
+                print(text)
+            } else {
+                print(Help.overview)
+            }
         case "version", "-v", "--version": print(version)
+        case "setup", "guide": try Setup.run()
         case "list", "ls": try list()
         case "identify", "id": try identify()
         case "set": try set(rest)
         case "unset": try unset(rest)
         case "profile", "profiles": try profile(rest)
+        case "layout", "layouts": try layout(rest)
         case "style": try style(rest)
         case "on": try update { $0.enabled = true }; print("Flashing on.")
-        case "off": try update { $0.enabled = false }; print("Flashing off.")
+        case "off": try update { $0.enabled = false }; print("Flashing off. Turn it back on with `screentag on`.")
         case "flash": try flashNow()
         case "status": try status()
         case "edit": try edit()
@@ -78,8 +49,81 @@ enum CLI {
             Daemon.shared = Daemon()
             Daemon.shared!.run()
         default:
-            throw CLIError("Unknown command '\(command)'. Run `screentag help`.")
+            let known = ["setup", "list", "identify", "set", "unset", "profile", "layout", "style",
+                         "flash", "status", "edit", "help", "on", "off", "run", "version"]
+            let guess = known.min { distance(command, $0) < distance(command, $1) }
+            let hint = guess.flatMap { distance(command, $0) <= 2 ? " Did you mean `screentag \($0)`?" : nil } ?? ""
+            throw CLIError("Unknown command '\(command)'.\(hint) Run `screentag help` to see all commands.")
         }
+    }
+
+    /// Edit distance, for "did you mean" hints.
+    static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        var row = Array(0...b.count)
+        for i in 1...max(a.count, 1) where !a.isEmpty {
+            var prev = row[0]
+            row[0] = i
+            for j in 1...max(b.count, 1) where !b.isEmpty {
+                let tmp = row[j]
+                row[j] = min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] == b[j - 1] ? 0 : 1))
+                prev = tmp
+            }
+        }
+        return row[b.count]
+    }
+
+    /// What `screentag` with no arguments shows: the state of things and what to do next.
+    static func overview() throws {
+        let config = try ConfigStore.load()
+        let screens = Displays.current()
+        let active = Resolver.resolve(config, connected: Set(screens.map(\.id)))
+        let profile = active.flatMap { config.profiles[$0.name] }
+        let running = Daemon.runningPID() != nil
+
+        var state = running ? Term.green("running") : Term.yellow("not running")
+        if running, !config.enabled { state += ", " + Term.yellow("flashing off") }
+        print("\(Term.bold("screentag \(version)"))  ·  \(state)")
+
+        guard let active, let profile else {
+            print("")
+            if config.profiles.isEmpty {
+                print("No labels yet. Set up this desk in a minute with \(Term.cmd("screentag setup")).")
+            } else {
+                print("This desk has no profile yet (you have \(config.profiles.count) for other desks).")
+                print("Set it up with \(Term.cmd("screentag setup")).")
+            }
+            return
+        }
+
+        print("Desk: \(Term.bold(active.name))  \(Term.dim(describe(active).replacingOccurrences(of: active.name + " ", with: "")))")
+        print("")
+        let desktops = Displays.desktops()
+        let mouse = Displays.underMouse()?.id
+        for s in screens {
+            let entry = profile.displays[s.id]
+            let label = entry?.label ?? "-"
+            var line = "  \(s.number)  \(label.padding(toLength: max(10, label.count), withPad: " ", startingAt: 0))  \(Term.dim(s.name))"
+            if let d = desktops[s.id], let current = d.current, d.count > 1 || !(entry?.desktops.isEmpty ?? true) {
+                line += Term.dim("  ·  desktop \(current) of \(d.count)")
+                if let own = entry?.desktops[String(current)] { line += Term.dim(" (\(own))") }
+            }
+            if s.id == mouse { line += "  ← mouse" }
+            print(line)
+        }
+        print("")
+        if profile.windows.isEmpty {
+            print("Layout: none saved. \(Term.dim("Save where your windows are with")) \(Term.cmd("screentag layout save")).")
+        } else {
+            let auto = config.autoRestoreLayout ? "restored automatically at this desk" : "auto-restore off"
+            print("Layout: \(profile.windows.count) windows, \(auto).")
+        }
+
+        print("")
+        if !running {
+            print("Start it: \(Term.cmd("brew services start screentag"))  \(Term.dim("(or `screentag run`)"))")
+        }
+        print(Term.dim("Change labels: `screentag setup`  ·  all commands: `screentag help`"))
     }
 
     // MARK: Screens
@@ -342,6 +386,13 @@ enum CLI {
         }
         print("Flashing: \(config.enabled ? "on" : "off")")
         print("Profile: \(describe(Resolver.resolve(config, connected: Displays.connectedIDs)))")
+        if let active = Resolver.resolve(config, connected: Displays.connectedIDs),
+           let windows = config.profiles[active.name]?.windows.count, windows > 0 {
+            print("Layout: \(windows) windows" + (config.autoRestoreLayout ? ", restored when you arrive at this desk" : ", auto-restore off"))
+        } else {
+            print("Layout: none saved for this desk")
+        }
+        print("Window control: \(Windows.trusted(prompt: false) ? "allowed" : "not allowed yet (needed for layouts)")")
         print("Desktop labels: \(Spaces.available ? "available" : "unavailable on this macOS version")")
         print("Config: \(ConfigStore.configURL.path)")
     }

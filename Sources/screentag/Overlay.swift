@@ -73,6 +73,33 @@ final class Flasher {
         let gen = (generation[target.id] ?? 0) + 1
         generation[target.id] = gen
 
+        let panel = makePanel(label, title: title, on: target, style: style)
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        panels[target.id] = panel
+
+        animate(panel, id: target.id, gen: gen, style: style)
+    }
+
+    /// Shows a card that stays until `clearHeld()`, e.g. screen numbers during `screentag setup`.
+    func hold(_ label: String, title: String, on target: Screen, style: Style) {
+        panels[target.id]?.orderOut(nil)
+        generation[target.id] = (generation[target.id] ?? 0) + 1
+        let panel = makePanel(label, title: title, on: target, style: style)
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
+        panels[target.id] = panel
+    }
+
+    func clearHeld() {
+        for (id, panel) in panels {
+            panel.orderOut(nil)
+            generation[id] = (generation[id] ?? 0) + 1
+        }
+        panels.removeAll()
+    }
+
+    private func makePanel(_ label: String, title: String, on target: Screen, style: Style) -> NSPanel {
         let host = NSHostingView(rootView: FlashView(label: label, title: title, style: style))
         let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
@@ -91,17 +118,16 @@ final class Flasher {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.contentView = host
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()
-        panels[target.id] = panel
+        return panel
+    }
 
+    private func animate(_ panel: NSPanel, id: String, gen: Int, style: Style) {
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = style.fade
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
         }
 
-        let id = target.id
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(style.fade + style.duration))
             guard let self, self.generation[id] == gen else { return }
